@@ -79,7 +79,23 @@ export function discover(html, source, base, now=new Date()) {
      try{if(parseDates(context).every(p=>Date.parse(p.end+'T23:59:59+09:00')<+now))return;}catch{return;}
    }
    const candidate={url,title:title.slice(0,180),hint:hint.slice(0,500)};if(!out.has(url)||title.length>out.get(url).title.length)out.set(url,candidate);
- });return [...out.values()];
+ });
+ // Some Actcity cards use a JS-driven detail button rather than an anchor.
+ // Extract only an explicit URL already present in the official page; never execute JS or guess IDs.
+ if(source.parser==='actcity'){
+   $('[onclick],[data-href],[data-url]').each((_,el)=>{
+     for(const key of ['onclick','data-href','data-url']){
+       const value=$(el).attr(key)||'';
+       const parts=key==='onclick'?[...value.matchAll(/['"]([^'"]+)['"]/g)].map(m=>m[1]):[value];
+       for(const part of parts){
+         const url=allowedUrl(part,source,base);
+         if(!url||!patterns.actcity.test(new URL(url).pathname+new URL(url).search)||out.has(url))continue;
+         out.set(url,{url,title:'',hint:''});
+       }
+     }
+   });
+ }
+ return [...out.values()];
 }
 export function parseDetail(html,source,candidate,regions,stamp) {
  let publicTitle='';if(source.parser==='hamamatsu-city'){const data=JSON.parse(html);if(data.success!=='Y')throw Error('浜松市公開JSONの詳細取得失敗');publicTitle=clean(data.title);html=data.odpf_body;}
@@ -94,7 +110,25 @@ export function parseDetail(html,source,candidate,regions,stamp) {
  if(source.parser==='shinshiro'){body=$('main').first();title=clean($('h1.detail-ttl').first().text())||clean($('h1').filter((_,e)=>$(e).text().trim()).first().text());dateText=f['開催期間'];timeText=f['開催時間'];city=clean($('._city').first().text());venue=f['開催場所']||f['会場']||'';if(!venue){if(title.includes('富永神社'))venue='富永神社';else if(title.includes('門谷小学校'))venue='門谷小学校';else if(title.includes('鳳来寺山'))venue='鳳来寺山';}}
  if(source.parser==='aichi'){body=$('main').first();title=clean($('.mainimg-ttl').text());dateText=f['開催日'];timeText=f['開催時間'];venue=f['開催場所'];}
  if(source.parser==='west'){body=$('main,#contents').first();title=clean($('h1').filter((_,e)=>$(e).text().trim()).first().text()).replace(/\s*\([^)]*\)\s*$/,'');dateText=f['開催時期'];timeText=f['開催時間'];venue=f['開催場所'];}
- if(source.parser==='actcity'){body=$('#contents,main').first();title=clean($('h3').filter((_,e)=>$(e).text().trim()&&!/イベントカレンダー/.test($(e).text())).first().text());dateText=f['開催日'];timeText=f['時間'];venue=f['会場'];if(venue?.startsWith('アクトシティ浜松'))city='浜松市';}
+ if(source.parser==='actcity'){
+   body=$('#contents,main').first();if(!body.length)body=$('body');
+   // The official detail title is also exposed in the document title. Use that only
+   // with the site's exact detail-page suffix, not a guessed candidate title.
+   const documentTitle=clean($('title').text());
+   const verifiedTitle=documentTitle.match(/^(.+?)[｜|]\s*イベントカレンダー\s*[｜|]\s*アクトシティ浜松$/)?.[1];
+   const headings=$('h3,h2,h1,h4').toArray().map(e=>clean($(e).text())).filter(t=>t&&!/イベントカレンダー|^アクトシティ浜松$/.test(t));
+   title=verifiedTitle||headings.find(t=>t===clean(candidate.title))||clean($('h3').filter((_,e)=>$(e).text().trim()&&!/イベントカレンダー/.test($(e).text())).first().text());
+   const localFields={...f};
+   $('tr').each((_,e)=>{
+     const cells=$(e).children('th,td');if(cells.length<2)return;
+     const key=clean(cells.first().text()).replace(/\s/g,''),value=clean(cells.slice(1).text());
+     if(['開催日','時間','会場','開催場所','場所','入場料','料金'].includes(key)&&value&&!localFields[key])localFields[key]=value;
+   });
+   dateText=localFields['開催日'];timeText=localFields['時間'];venue=localFields['会場']||localFields['開催場所']||localFields['場所'];
+   if(venue?.startsWith('アクトシティ浜松'))city='浜松市';
+   if(!f['入場料']&&localFields['入場料'])f['入場料']=localFields['入場料'];
+   if(!f['料金']&&localFields['料金'])f['料金']=localFields['料金'];
+ }
  if(source.parser==='hamamatsu-city'){body=$('body');title=publicTitle;dateText=section($,'開催日時').replaceAll('から','~');timeText=dateText.replace(/20\d{2}年\d{1,2}月\d{1,2}日/g,'').replace(/^[\s~]+/,'');venue=f['場所'];address=f['場所'];}
  if(source.parser==='toyohashi-tourism'){
   body=$('main,#contents').first();

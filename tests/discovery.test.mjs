@@ -234,3 +234,17 @@ test('social 403 stops the host and uses no credentials or retry',async()=>{
  let calls=0;const result=await crawlSocial([{instagramUrl:'https://www.instagram.com/a/'},{instagramUrl:'https://www.instagram.com/b/'}],null,stamp,async(u,options)=>{calls++;assert(!options.headers.cookie&&!options.headers.authorization);return {ok:false,status:403};});
  assert.equal(calls,2);assert.equal(result.sources[2].status,'host_limited');
 });
+
+test('Actcity discovers explicit detail URLs on official JS-driven cards without executing scripts',()=>{
+ const s=config.sources.find(x=>x.id==='actcity');
+ const html='<main><button onclick="location.href=\'/event/detail/?id=31422\'">詳細へ</button><div data-url="/event/detail/?id=31423"></div><div data-href="https://example.com/event/detail/?id=31424"></div><a href="/event/detail/?id=31425">公演</a></main>';
+ assert.deepEqual(discover(html,s,s.urls[0]).map(x=>x.url).sort(),[31422,31423,31425].map(id=>'https://www.actcity.jp/event/detail/?id='+id));
+});
+test('Actcity accepts verified detail document title and exact table labels in td cells',()=>{
+ const s=config.sources.find(x=>x.id==='actcity');
+ const html='<html><head><title>浜松交響楽団 第101回定期演奏会｜イベントカレンダー｜アクトシティ浜松</title></head><main><h2>イベントカレンダー</h2><table><tr><td>開催日</td><td>2026/11/29(日)</td></tr><tr><td>時 間</td><td>開場13:15 開演14:00 終演16:00</td></tr><tr><td>会 場</td><td>アクトシティ浜松 大ホール</td></tr><tr><td>入場料</td><td>指定席 2000円</td></tr></table></main></html>';
+ const event=parseDetail(html,s,{url:'https://www.actcity.jp/event/detail/?id=31422',hint:''},regions,stamp)[0];
+ assert.equal(event.title,'浜松交響楽団 第101回定期演奏会');
+ assert.equal(event.city,'浜松市');assert.equal(event.venueName,'アクトシティ浜松 大ホール');
+ assert.equal(event.startAt,'2026-11-29T00:00:00+09:00');assert.match(event.priceText,/2000円/);
+});
